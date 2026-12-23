@@ -59,8 +59,8 @@ class NeqSimDependencyManager:
         shaded = assets.get("shaded", "neqsim-{version}-shaded.jar")
         unsuffixed = assets.get("java21", "neqsim-{version}.jar")
 
-        if java_version == 8:
-            return [assets["java8"]]
+        if java_version < 11:
+            raise ValueError("Java 11 or newer is required")
         # Try explicit -Java11 first, fall back to Java8 jar (backward compatible)
         if java_version == 11:
             return [assets.get("java11", "neqsim-{version}-Java11.jar"), assets["java8"]]
@@ -118,7 +118,7 @@ class NeqSimDependencyManager:
 
                     self._require_standalone_jar(downloaded_jar)
 
-                    if java_version != 8 and asset_pattern == github_config["assets"]["java8"]:
+                    if asset_pattern == github_config["assets"]["java8"]:
                         self.logger.warning(
                             f"Using fallback JAR '{jar_filename}' for Java {java_version}. "
                             f"Java {java_version}-specific version not available."

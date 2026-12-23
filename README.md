@@ -47,6 +47,7 @@ def pressurize_gas():
 
 ## Dependencies
 
+- Java 11 or newer
 - [jpype](https://jpype.readthedocs.io/en/latest/index.html#)
 
 ## Version Management

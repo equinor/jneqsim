@@ -55,7 +55,10 @@ if JPYPE_AVAILABLE and jpype and not jpype.isJVMStarted():
         # already passed. The OS reclaims all resources on process exit anyway.
         jpype.config.destroy_jvm = False
 
-        jpype.startJVM()
+        try:
+            jpype.startJVM()
+        except Exception as e:
+            raise RuntimeError(f"{e} (jneqsim requires Java 11 or newer)") from e
         jar_path = get_neqsim_jar_path(jpype.getJVMVersion(), logger, config)
         jpype.addClassPath(jar_path)
 

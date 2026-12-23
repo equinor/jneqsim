@@ -86,16 +86,13 @@ class TestNeqSimDependencyManager:
         configured_version = manager.config["neqsim"]["version"]
         assert configured_version == "3.1.2"
 
-    def test_jar_patterns_java8(self, temp_config_file, temp_cache_dir):
-        """Test JAR filename patterns for Java 8."""
+    def test_java_older_than_11_is_rejected(self, temp_config_file, temp_cache_dir):
+        """Test that Java versions below the supported minimum give a clear error."""
         config = load_config(temp_config_file)
         manager = NeqSimDependencyManager(config=config, cache_dir=temp_cache_dir)
 
-        patterns = manager._get_jar_patterns(8)
-        expected_patterns = [
-            "neqsim-{version}-Java8.jar",
-        ]
-        assert patterns == expected_patterns
+        with pytest.raises(ValueError, match="Java 11 or newer is required"):
+            manager._get_jar_patterns(8)
 
     def test_jar_patterns_java11(self, temp_config_file, temp_cache_dir):
         """Test JAR filename patterns for Java 11."""
@@ -285,12 +282,12 @@ assert fluid.getNumberOfPhases() == 2
 @pytest.mark.slow
 def test_shaded_jar_runs_standalone(temp_cache_dir):
     """Run a flash in a fresh JVM with only the downloaded shaded JAR on the classpath."""
-    jpype = pytest.importorskip("jpype")
-    from jneqsim import jvm_service
+    import jpype
 
-    # JPype segfaults if used after a failed JVM initialization, e.g. on Java 8
-    if jvm_service.neqsim is None:
-        pytest.skip("NeqSim is not available on this JVM")
+    from jneqsim import neqsim
+
+    # JPype segfaults if used after a failed JVM initialization
+    assert neqsim is not None, "NeqSim failed to load, see the logged error"
 
     java_version = jpype.getJVMVersion()[0]
     if java_version < 17:
