@@ -2,6 +2,7 @@ import logging
 import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from .jar_cache import JARCacheManager
@@ -44,14 +45,18 @@ class NeqSimDependencyManager:
     def _get_jar_patterns(self, java_version: int) -> list[str]:
         """Get list of JAR filename patterns to try for a given Java version.
 
-        Convention (as of NeqSim 3.12.x):
-            - The unsuffixed jar `neqsim-{version}.jar` targets the newest
-            supported Java (currently 21+).
+        Convention:
+            - From NeqSim 4.0 the standalone Java 17+ jar is
+            `neqsim-{version}-shaded.jar`.
+            - Up to NeqSim 3.x the standalone jar for the newest Java is the
+            unsuffixed `neqsim-{version}.jar`. Some of those releases contain
+            Java 21 bytecode, so it is never offered to Java 17.
             - Older Java versions get a `-Java{N}` suffix, e.g.
             `neqsim-{version}-Java8.jar`, `-Java11.jar`, `-Java17.jar`.
         """
         github_config = self.config["neqsim"]["sources"]["github"]
         assets = github_config["assets"]
+        shaded = assets.get("shaded", "neqsim-{version}-shaded.jar")
         unsuffixed = assets.get("java21", "neqsim-{version}.jar")
 
         if java_version == 8:
@@ -59,14 +64,22 @@ class NeqSimDependencyManager:
         # Try explicit -Java11 first, fall back to Java8 jar (backward compatible)
         if java_version == 11:
             return [assets.get("java11", "neqsim-{version}-Java11.jar"), assets["java8"]]
-        # Try explicit -Java17 first, fall back to Java8 jar (backward compatible)
+        # Try shaded, then explicit -Java17, then Java8 jar (backward compatible)
         if java_version == 17:
-            return [assets.get("java17", "neqsim-{version}-Java17.jar"), assets["java8"]]
-        # Unsuffixed jar is built for the newest Java
+            return [shaded, assets.get("java17", "neqsim-{version}-Java17.jar"), assets["java8"]]
+        # Try shaded, fall back to the unsuffixed jar of older releases
         if java_version >= 21:
-            return [unsuffixed]
+            return [shaded, unsuffixed]
 
         raise ValueError(f"Unsupported Java version: {java_version}")
+
+    @staticmethod
+    def _require_standalone_jar(jar_path: Path) -> None:
+        """Raise if the JAR is thin, i.e. has no classes outside the neqsim package"""
+        with zipfile.ZipFile(jar_path) as jar:
+            names = jar.namelist()
+        if not any(name.endswith(".class") and not name.startswith(("neqsim/", "META-INF/")) for name in names):
+            raise RuntimeError(f"{jar_path.name} does not bundle its dependencies")
 
     def _get_jar_from_github(self, version: str, java_version: int) -> Path:
         """Download JAR from GitHub releases with fallback support and caching"""
@@ -103,7 +116,9 @@ class NeqSimDependencyManager:
 
                     downloaded_jar.write_bytes(content)
 
-                    if is_fallback:
+                    self._require_standalone_jar(downloaded_jar)
+
+                    if java_version != 8 and asset_pattern == github_config["assets"]["java8"]:
                         self.logger.warning(
                             f"Using fallback JAR '{jar_filename}' for Java {java_version}. "
                             f"Java {java_version}-specific version not available."

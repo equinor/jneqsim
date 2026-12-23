@@ -1,5 +1,9 @@
+import os
+import subprocess
+import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,6 +109,19 @@ class TestNeqSimDependencyManager:
         ]
         assert patterns == expected_patterns
 
+    def test_jar_patterns_java17(self, temp_config_file, temp_cache_dir):
+        """Test JAR filename patterns for Java 17."""
+        config = load_config(temp_config_file)
+        manager = NeqSimDependencyManager(config=config, cache_dir=temp_cache_dir)
+
+        patterns = manager._get_jar_patterns(17)
+        expected_patterns = [
+            "neqsim-{version}-shaded.jar",
+            "neqsim-{version}-Java17.jar",
+            "neqsim-{version}-Java8.jar",
+        ]
+        assert patterns == expected_patterns
+
     def test_jar_patterns_java21(self, temp_config_file, temp_cache_dir):
         """Test JAR filename patterns for Java 21."""
         config = load_config(temp_config_file)
@@ -112,17 +129,19 @@ class TestNeqSimDependencyManager:
 
         patterns = manager._get_jar_patterns(21)
         expected_patterns = [
+            "neqsim-{version}-shaded.jar",
             "neqsim-{version}.jar",
         ]
         assert patterns == expected_patterns
 
     def test_jar_patterns_java25(self, temp_config_file, temp_cache_dir):
-        """Test JAR filename patterns for Java 25 (any future version >= 21 uses unsuffixed jar)."""
+        """Test JAR filename patterns for Java 25 (any future version >= 21 matches Java 21)."""
         config = load_config(temp_config_file)
         manager = NeqSimDependencyManager(config=config, cache_dir=temp_cache_dir)
 
         patterns = manager._get_jar_patterns(25)
         expected_patterns = [
+            "neqsim-{version}-shaded.jar",
             "neqsim-{version}.jar",
         ]
         assert patterns == expected_patterns
@@ -163,6 +182,16 @@ class TestNeqSimDependencyManager:
         with pytest.raises(FileNotFoundError):
             nonexistent_config = load_config(nonexistent_path)
             NeqSimDependencyManager(config=nonexistent_config)
+
+
+def test_thin_jar_is_rejected(tmp_path):
+    """Test that a JAR without bundled dependencies is not accepted as standalone."""
+    thin_jar = tmp_path / "thin.jar"
+    with zipfile.ZipFile(thin_jar, "w") as jar:
+        jar.writestr("neqsim/Main.class", b"")
+
+    with pytest.raises(RuntimeError, match="does not bundle its dependencies"):
+        NeqSimDependencyManager._require_standalone_jar(thin_jar)
 
 
 class TestDependencyResolutionIntegration:
@@ -237,6 +266,38 @@ class TestDependencyResolutionIntegration:
         # Note: This might not always be true due to filesystem caching
         print(f"\nFirst resolution: {first_time:.2f}s")
         print(f"Second resolution: {second_time:.2f}s")
+
+
+STANDALONE_FLASH = """
+import sys
+import jpype
+jpype.startJVM(classpath=[sys.argv[1]])
+neqsim = jpype.JPackage("neqsim")
+fluid = neqsim.thermo.system.SystemSrkEos(298.15, 10.0)
+fluid.addComponent("methane", 0.9)
+fluid.addComponent("n-heptane", 0.1)
+fluid.setMixingRule("classic")
+neqsim.thermodynamicoperations.ThermodynamicOperations(fluid).TPflash()
+assert fluid.getNumberOfPhases() == 2
+"""
+
+
+@pytest.mark.slow
+def test_shaded_jar_runs_standalone(temp_cache_dir):
+    """Run a flash in a fresh JVM with only the downloaded shaded JAR on the classpath."""
+    jpype = pytest.importorskip("jpype")
+    from jneqsim import jvm_service  # noqa: F401
+
+    java_version = jpype.getJVMVersion()[0]
+    if java_version < 17:
+        pytest.skip("The shaded JAR requires Java 17+")
+
+    manager = NeqSimDependencyManager(cache_dir=temp_cache_dir)
+    manager.config["neqsim"]["version"] = "4.0.0-alpha.1"
+    jar_path = manager.resolve_dependency(java_version=java_version)
+
+    env = {k: v for k, v in os.environ.items() if k != "CLASSPATH"}
+    subprocess.run([sys.executable, "-c", STANDALONE_FLASH, str(jar_path)], check=True, env=env)  # noqa: S603
 
 
 class TestJVMServiceIntegration:
