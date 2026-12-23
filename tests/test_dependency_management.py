@@ -286,7 +286,11 @@ assert fluid.getNumberOfPhases() == 2
 def test_shaded_jar_runs_standalone(temp_cache_dir):
     """Run a flash in a fresh JVM with only the downloaded shaded JAR on the classpath."""
     jpype = pytest.importorskip("jpype")
-    from jneqsim import jvm_service  # noqa: F401
+    from jneqsim import jvm_service
+
+    # JPype segfaults if used after a failed JVM initialization, e.g. on Java 8
+    if jvm_service.neqsim is None:
+        pytest.skip("NeqSim is not available on this JVM")
 
     java_version = jpype.getJVMVersion()[0]
     if java_version < 17:
