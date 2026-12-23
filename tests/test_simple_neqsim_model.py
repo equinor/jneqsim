@@ -1,11 +1,8 @@
-import pytest
-
 from jneqsim import neqsim
 
 
 def test_pressurize_gas():
-    if neqsim is None:
-        pytest.skip("NeqSim JVM not initialized - JPype may not be available")
+    assert neqsim is not None, "NeqSim failed to load, see the logged error"
 
     inlet_fluid = neqsim.thermo.system.SystemSrkEos()
     thermo_ops = neqsim.thermodynamicoperations.ThermodynamicOperations(inlet_fluid)
